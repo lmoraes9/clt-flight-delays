@@ -1,0 +1,23 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Parquet landed by pipeline/ingest.py from the US DOT Bureau of Transportation
+      Statistics "Reporting Carrier On-Time Performance" extract. One file per month;
+      dbt reads the whole directory with a glob, so a new month needs no code change.
+    meta:
+      publisher: US DOT / Bureau of Transportation Statistics
+      licence: US Government public domain
+      cadence: monthly, published with roughly a two-month lag
+    tables:
+      - name: flights
+        description: One row per flight that departed from or arrived at CLT.
+        meta:
+          external_location: "read_parquet('../data/raw/flights/*.parquet')"
+      - name: us_month
+        description: >
+          Every US domestic departure, aggregated to airport x carrier x month.
+          Exists so CLT can be read against a national baseline.
+        meta:
+          external_location: "read_parquet('../data/raw/us_month/*.parquet')"

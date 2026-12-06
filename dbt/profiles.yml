@@ -1,0 +1,10 @@
+# One profile, checked in on purpose: the warehouse is a file in the repo root,
+# so a clone runs `dbt build` with no secrets and no setup.
+clt_flights:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "../warehouse.duckdb"
+      threads: 4
+      extensions: []

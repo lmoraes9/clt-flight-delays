@@ -1,0 +1,149 @@
+# Twelve business questions with the correct answer written in SQL *before* any
+# model is asked. Without a ground truth computed first, evaluating text-to-SQL is
+# guesswork: every plausible number looks right.
+#
+# `ordered: true` means the ranking is part of the answer, so row order is compared.
+# `trap` records what the question is designed to catch — several of these are
+# answerable two ways, and only the documented convention picks the right one.
+
+questions:
+  - id: q01
+    question: How many flights touched CLT in September 2026?
+    trap: Plain count. Baseline that the model can find the table at all.
+    sql: |
+      select count(*) as flights
+      from marts.fct_flight
+      where flight_month = date '2026-09-01'
+
+  - id: q02
+    question: What was the on-time arrival rate at CLT in September 2026?
+    trap: >
+      Needs the convention: rate over completed flights, not over all scheduled
+      flights. Including cancellations in the denominator quietly lowers the figure.
+    sql: |
+      select round(100.0 * count(*) filter (where not is_late_arrival)
+                   / nullif(count(*), 0), 2) as on_time_pct
+      from marts.fct_flight
+      where flight_month = date '2026-09-01' and is_completed
+
+  - id: q03
+    question: Which carrier had the worst on-time arrival rate at CLT over the whole period, counting only carriers with at least 5,000 flights?
+    ordered: false
+    trap: Volume floor is given in the question; the convention decides the denominator.
+    sql: |
+      select carrier_code,
+             round(100.0 * count(*) filter (where is_completed and not is_late_arrival)
+                   / nullif(count(*) filter (where is_completed), 0), 2) as on_time_pct
+      from marts.fct_flight
+      group by 1
+      having count(*) >= 5000
+      order by on_time_pct asc
+      limit 1
+
+  - id: q04
+    question: What is the cancellation rate at CLT over the whole period?
+    trap: >
+      The one measure whose denominator is *all* scheduled flights, not completed
+      ones. A model that applies the on-time convention here is wrong.
+    sql: |
+      select round(100.0 * count(*) filter (where is_cancelled)
+                   / nullif(count(*), 0), 2) as cancel_rate_pct
+      from marts.fct_flight
+
+  - id: q05
+    question: Which five destinations from CLT have the most departures? Rank them.
+    ordered: true
+    trap: >
+      Must filter to departures. Pooling both directions doubles every route and
+      still produces a plausible-looking ranking.
+    sql: |
+      select dest, count(*) as flights
+      from marts.fct_flight
+      where direction = 'departure'
+      group by 1
+      order by flights desc, dest
+      limit 5
+
+  - id: q06
+    question: Which delay cause accounts for the most delay minutes at CLT?
+    trap: >
+      The five cause columns are null on every flight that was not 15+ minutes
+      late. Treating null as zero changes nothing here, but averaging over all
+      rows instead of summing does.
+    sql: |
+      select cause, sum(delay_minutes) as delay_minutes
+      from marts.agg_delay_cause_month
+      group by 1
+      order by delay_minutes desc
+      limit 1
+
+  - id: q07
+    question: Compare the average arrival delay for flights scheduled to depart before 9am against those scheduled after 6pm.
+    ordered: true
+    trap: Hour boundaries, and the completed-flights convention again.
+    sql: |
+      select case when sched_dep_hour < 9 then 'before_9am' else 'after_6pm' end as bucket,
+             round(avg(arr_delay_min), 2) as avg_arr_delay
+      from marts.fct_flight
+      where is_completed and (sched_dep_hour < 9 or sched_dep_hour >= 18)
+      group by 1
+      order by bucket
+
+  - id: q08
+    question: In which month did CLT have its worst on-time rate?
+    ordered: false
+    trap: Single row; the comparison must be within CLT, not against the US baseline.
+    sql: |
+      select flight_month,
+             round(100.0 * count(*) filter (where not is_late_arrival)
+                   / nullif(count(*), 0), 2) as on_time_pct
+      from marts.fct_flight
+      where is_completed
+      group by 1
+      order by on_time_pct asc
+      limit 1
+
+  - id: q09
+    question: How many distinct airports does CLT connect to?
+    trap: >
+      `other_airport` exists precisely so this is one count. Counting origin and
+      dest separately and adding them double-counts every city.
+    sql: |
+      select count(distinct other_airport) as airports
+      from marts.fct_flight
+
+  - id: q10
+    question: What share of CLT's late arrivals were caused by a late-arriving aircraft rather than by the carrier itself?
+    trap: >
+      Two cause columns, compared as attributed minutes. The denominator is the
+      two causes together, not all five and not all delay.
+    sql: |
+      select round(100.0 * sum(late_aircraft_delay_min)
+                   / nullif(sum(late_aircraft_delay_min) + sum(carrier_delay_min), 0), 2)
+             as late_aircraft_share_pct
+      from marts.fct_flight
+      where is_late_arrival
+
+  - id: q11
+    question: Was CLT's on-time rate better or worse than the US average in the most recent month?
+    ordered: false
+    trap: >
+      There is a mart built for exactly this. Reconstructing it from fct_flight
+      is impossible: fct_flight holds only CLT.
+    sql: |
+      select clt_on_time_pct, us_on_time_pct
+      from marts.agg_clt_vs_us
+      order by month desc
+      limit 1
+
+  - id: q12
+    question: Which three routes from CLT are the longest by distance?
+    ordered: true
+    trap: Departures only, and distinct routes rather than one row per flight.
+    sql: |
+      select dest, max(distance_miles) as distance_miles
+      from marts.fct_flight
+      where direction = 'departure'
+      group by 1
+      order by distance_miles desc, dest
+      limit 3

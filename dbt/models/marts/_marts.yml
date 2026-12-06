@@ -1,0 +1,167 @@
+version: 2
+
+models:
+  - name: fct_flight
+    description: >
+      **One row = one scheduled flight leg that touched Charlotte Douglas (CLT).**
+      This is the governed table: it is what the text-to-SQL benchmark is pointed at,
+      so every column below is described, every flag has one meaning, and the rate
+      conventions are written down rather than assumed.
+
+      Conventions. A flight is *completed* when it was neither cancelled nor diverted.
+      On-time rate is taken over completed flights. Cancellation rate is taken over all
+      scheduled flights. A flight is *late* when it arrived 15 or more minutes after
+      schedule, which is the DOT definition, not a choice made here.
+    columns:
+      - name: flight_key
+        description: Surrogate key over date, carrier, flight number, origin, destination and scheduled departure.
+        data_tests: [not_null, unique]
+      - name: flight_date
+        description: Local date of the scheduled departure.
+        data_tests: [not_null]
+      - name: flight_month
+        description: First day of the month of flight_date. Use this to group by month.
+        data_tests: [not_null]
+      - name: carrier_code
+        description: "Two-letter DOT reporting carrier code. Synonyms: airline, operator."
+        data_tests: [not_null]
+      - name: direction
+        description: "`departure` (CLT is origin) or `arrival` (CLT is destination)."
+        data_tests:
+          - not_null
+          - accepted_values: { values: ['departure', 'arrival'] }
+      - name: other_airport
+        description: >
+          The non-CLT end of the leg. Use this for "which route" questions, because it
+          reads the same inbound and outbound.
+        data_tests: [not_null]
+      - name: arr_delay_min
+        description: >
+          Minutes late on arrival, floored at zero by the source: an early arrival is 0,
+          never negative. Null on cancelled flights.
+      - name: dep_delay_min
+        description: Minutes late on departure, floored at zero. Null on cancelled flights.
+      - name: is_late_arrival
+        description: True when the flight arrived 15 or more minutes late. The DOT definition.
+        data_tests: [not_null]
+      - name: is_completed
+        description: >
+          True when the flight was neither cancelled nor diverted. **Rates are taken over
+          this unless the measure is the cancellation rate itself.**
+        data_tests: [not_null]
+      - name: is_cancelled
+        description: True when the flight was cancelled.
+        data_tests: [not_null]
+      - name: cancellation_reason
+        description: "Carrier, Weather, National Air System or Security. Null unless cancelled."
+      - name: carrier_delay_min
+        description: >
+          Minutes of the arrival delay the carrier is accountable for. **Null unless the
+          flight arrived 15 or more minutes late** — the source only attributes cause on
+          late flights, so null here is not zero.
+      - name: weather_delay_min
+        description: Minutes attributed to weather. Null unless the flight arrived 15+ late.
+      - name: nas_delay_min
+        description: >
+          Minutes attributed to the National Air System: air traffic control, volume,
+          non-extreme weather. Null unless the flight arrived 15+ late.
+      - name: late_aircraft_delay_min
+        description: >
+          Minutes caused by the same aircraft arriving late on its previous leg. This is
+          the cause that propagates, and the reason an evening flight is not the same
+          product as a morning one. Null unless the flight arrived 15+ late.
+      - name: sched_dep_hour
+        description: Scheduled departure hour, 0-23.
+      - name: distance_miles
+        description: Great-circle distance of the leg in statute miles.
+      - name: flight_year
+        description: Calendar year of flight_date.
+      - name: day_name
+        description: "Weekday name of flight_date: Monday, Tuesday and so on."
+      - name: flight_number
+        description: Carrier's flight number. Not unique on its own, not even within a day.
+      - name: tail_number
+        description: Aircraft registration. Use it to follow one airframe through a day.
+      - name: origin
+        description: Origin airport IATA code. Equals CLT on departures.
+      - name: origin_city
+        description: Origin city name, state suffix removed.
+      - name: origin_state
+        description: Two-letter state code of the origin airport.
+      - name: dest
+        description: Destination airport IATA code. Equals CLT on arrivals.
+      - name: dest_city
+        description: Destination city name, state suffix removed.
+      - name: dest_state
+        description: Two-letter state code of the destination airport.
+      - name: sched_arr_hour
+        description: Scheduled arrival hour, 0-23.
+      - name: taxi_out_min
+        description: Minutes between leaving the gate and wheels off.
+      - name: taxi_in_min
+        description: Minutes between wheels on and arriving at the gate.
+      - name: is_diverted
+        description: True when the flight landed somewhere other than its scheduled destination.
+      - name: cancellation_code
+        description: "Raw one-letter code: A carrier, B weather, C National Air System, D security. Prefer cancellation_reason."
+      - name: security_delay_min
+        description: Minutes attributed to security. Rare. Null unless the flight arrived 15+ late.
+
+  - name: agg_carrier_month
+    description: "Grain: carrier x month at CLT, both directions pooled."
+    columns:
+      - name: month
+        data_tests: [not_null]
+      - name: carrier_code
+        data_tests: [not_null]
+      - name: on_time_rate_pct
+        description: Share of completed flights that arrived less than 15 minutes late.
+      - name: p90_arr_delay_min
+        description: >
+          90th percentile arrival delay. The average hides the tail, and the tail is what
+          makes someone miss a connection.
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [month, carrier_code]
+
+  - name: agg_route_month
+    description: "Grain: the non-CLT end of the route x direction x month."
+    columns:
+      - name: month
+        data_tests: [not_null]
+      - name: other_airport
+        data_tests: [not_null]
+      - name: direction
+        data_tests:
+          - accepted_values: { values: ['departure', 'arrival'] }
+
+  - name: agg_delay_cause_month
+    description: >
+      "Grain: month x delay cause, in attributed minutes. These minutes explain *late*
+      flights only; they are not a decomposition of all delay everywhere."
+    columns:
+      - name: cause
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ['Carrier', 'Weather', 'National Air System', 'Security', 'Late-arriving aircraft']
+
+  - name: agg_hour_of_day
+    description: "Grain: scheduled hour x direction, pooled over the whole window."
+    columns:
+      - name: hour
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range: { min_value: 0, max_value: 23 }
+
+  - name: agg_clt_vs_us
+    description: "Grain: month. CLT against the national baseline, departures only on both sides."
+    columns:
+      - name: month
+        data_tests: [not_null, unique]
+      - name: clt_on_time_pct
+        data_tests:
+          - dbt_utils.accepted_range: { min_value: 0, max_value: 100 }
+      - name: us_on_time_pct
+        data_tests:
+          - dbt_utils.accepted_range: { min_value: 0, max_value: 100 }

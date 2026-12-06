@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: stg_flights
+    description: >
+      One row per CLT flight leg, typed and with the derived fields the marts need.
+      Nothing is filtered here: a cancelled flight is still a row, because the
+      cancellation rate is one of the measures that matters most.
+    columns:
+      - name: flight_date
+        description: Local date of the scheduled departure.
+        data_tests: [not_null]
+      - name: carrier_code
+        description: Two-letter DOT reporting carrier code. AA, DL, WN and so on.
+        data_tests: [not_null]
+      - name: direction
+        description: "`departure` when CLT is the origin, `arrival` when CLT is the destination."
+        data_tests:
+          - not_null
+          - accepted_values: { values: ['departure', 'arrival'] }
+      - name: other_airport
+        description: The airport at the other end of the leg. Never CLT.
+        data_tests: [not_null]
+      - name: sched_dep_hour
+        description: >
+          Hour of the scheduled departure, 0-23. The source encodes time as an HHMM
+          integer and uses 2400 for midnight, so this is taken modulo 24.
+      - name: is_cancelled
+        description: "True when the flight was cancelled. Synonyms: cancellation, scrubbed."
+        data_tests: [not_null]
+
+  - name: stg_us_month
+    description: National baseline, already aggregated at ingest to airport x carrier x month.
+    columns:
+      - name: month
+        description: First day of the month.
+        data_tests: [not_null]
+      - name: airport
+        description: Departure airport IATA code.
+        data_tests: [not_null]

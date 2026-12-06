@@ -1,0 +1,12 @@
+# build artefacts, never committed: the warehouse is rebuilt from data/raw
+warehouse.duckdb
+warehouse.duckdb.wal
+.work/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLT Flight Delays — a governed analytics pipeline</title>
+<meta name="description" content="Charlotte Douglas on-time performance from US DOT data: a scheduled DuckDB + dbt pipeline with tests and lineage, and a text-to-SQL accuracy benchmark.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230c0c0d'/%3E%3Crect x='4' y='18' width='4' height='10' fill='%23e4322b'/%3E%3Crect x='11' y='12' width='4' height='16' fill='%23f2f0ec'/%3E%3Crect x='18' y='15' width='4' height='13' fill='%23f2f0ec'/%3E%3Crect x='25' y='6' width='4' height='22' fill='%23e4322b'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;900&family=JetBrains+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+
+<div class="topbar">
+  <div class="inner">
+    <a class="brand" href="#top">CLT Flight Delays<i>.</i></a>
+    <nav>
+      <a href="#now">Now</a>
+      <a href="#carriers">Carriers</a>
+      <a href="#why">Why late</a>
+      <a href="#pipeline">Pipeline</a>
+      <a href="https://github.com/lmoraes9/clt-flight-delays" target="_blank" rel="noopener">Repo&nbsp;&#8599;</a>
+    </nav>
+  </div>
+</div>
+
+<main id="top">
+
+  <header class="hero">
+    <div class="shell">
+      <div class="kicker">US DOT on-time performance &middot; rebuilt on a schedule</div>
+      <h1>How late is<br><span style="color:var(--accent)">Charlotte</span>?</h1>
+      <p class="sub">Every domestic flight into and out of <b>Charlotte Douglas</b>, taken from the
+        US DOT monthly on-time feed, modelled in <b>DuckDB and dbt</b> with tests and lineage, and
+        republished here by a scheduled job. No manual step anywhere between the government's
+        zip file and this page.</p>
+      <p class="stamp" id="stamp">loading…</p>
+    </div>
+  </header>
+
+  <section class="band" id="now">
+    <div class="shell">
+      <div class="sechead">
+        <span class="num">01</span>
+        <h2>The latest month</h2>
+        <span class="lede" id="monthlede"></span>
+      </div>
+      <div class="kpis" id="kpis"></div>
+
+      <div class="cards" style="margin-top:28px">
+        <div class="card wide">
+          <h3>CLT against the national average</h3>
+          <p class="note">On-time arrival rate, month by month. Both lines are departures only and
+            come from the same source month, so the comparison is like for like. The national
+            figure includes Charlotte's own departures &mdash; the baseline is the country as it
+            actually is, not a version with CLT removed to flatter it.</p>
+          <div id="vsus"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="carriers">
+    <div class="shell">
+      <div class="sechead">
+        <span class="num">02</span>
+        <h2>Who gets you there</h2>
+        <span class="lede">Ranked over the whole window rather than the last month, so one bad
+          stretch of weather cannot reorder the table. Carriers under 500 flights are left out.</span>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <h3>Carriers by on-time rate</h3>
+          <p class="note">Share of completed flights arriving less than 15 minutes late.</p>
+          <table><thead><tr><th>Carrier</th><th>Flights</th><th>On time</th><th>Cancelled</th><th>Avg delay</th></tr></thead>
+            <tbody id="carriers-body"></tbody></table>
+        </div>
+        <div class="card">
+          <h3>Delay by hour of the scheduled day</h3>
+          <p class="note">Average arrival delay by scheduled departure hour. Delay compounds as
+            aircraft fall behind, so a 06:00 departure and a 21:00 departure are not the same
+            product even on the same route.</p>
+          <div id="hours"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="why">
+    <div class="shell">
+      <div class="sechead">
+        <span class="num">03</span>
+        <h2>Why flights are late</h2>
+        <span class="lede">The DOT attributes cause minutes only to flights that arrived 15 or more
+          minutes late, and one flight can be split across several causes. These minutes explain
+          late flights; they are not a decomposition of all delay everywhere.</span>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <h3>Attributed delay minutes by cause</h3>
+          <div id="causes"></div>
+        </div>
+        <div class="card">
+          <h3>Busiest routes</h3>
+          <p class="note">Both directions pooled, 500-flight floor.</p>
+          <table><thead><tr><th>Airport</th><th>Flights</th><th>On time</th><th>Miles</th></tr></thead>
+            <tbody id="routes-body"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band" id="pipeline">
+    <div class="shell">
+      <div class="sechead">
+        <span class="num">04</span>
+        <h2>How this page is built</h2>
+        <span class="lede">The interesting part of this project is not the chart. It is that nobody
+          touches it.</span>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <h3>The pipeline</h3>
+          <p class="note">A scheduled job checks the DOT for a month it has not seen. When one
+            appears it downloads the zip, keeps only the rows that touch CLT plus a national
+            aggregate, rebuilds the warehouse with dbt, runs every test, regenerates the lineage
+            docs, rewrites the JSON this page reads, and commits the result. If the tests fail,
+            nothing is published.</p>
+          <div class="pills">
+            <span class="on">GitHub Actions</span><span class="on">Python</span><span class="on">DuckDB</span>
+            <span class="on">dbt</span><span>Parquet</span><span>GitHub Pages</span>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Governance, and why it is here</h3>
+          <p class="note">Every column in the fact table carries a description, and dbt writes those
+            descriptions into the DuckDB catalog as real column comments &mdash; not just into a
+            repository nobody queries. The conventions that decide a number are written down with
+            them: what counts as completed, which denominator each rate uses, that a null cause
+            is not a zero.</p>
+          <p class="note">That is measurable, so it is measured. The benchmark below asks the same
+            twelve business questions over the same warehouse twice: once with bare column names,
+            once with the catalog comments attached.</p>
+          <div id="evalbox"></div>
+        </div>
+        <div class="card wide">
+          <h3>Look at it yourself</h3>
+          <p class="note" id="links"></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="shell">
+    <footer>
+      <span>Data: US DOT, Bureau of Transportation Statistics &middot; public domain</span>
+      <span>Built by <a href="https://lmoraes9.github.io" target="_blank" rel="noopener">Leonardo Moraes</a>
+        &middot; <a href="https://github.com/lmoraes9/clt-flight-delays" target="_blank" rel="noopener">source</a></span>
+    </footer>
+  </div>
+
+</main>
+<script src="app.js?v=1" defer></script>
+</body>
+</html>
