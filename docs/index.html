@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;900&family=JetBrains+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 
@@ -29,7 +29,8 @@
 <main id="top">
 
   <header class="hero">
-    <div class="shell">
+    <div class="shell herogrid">
+     <div class="herocopy">
       <div class="kicker">US DOT on-time performance &middot; rebuilt on a schedule</div>
       <h1>How late is<br><span style="color:var(--accent)">Charlotte</span>?</h1>
       <p class="sub">Every domestic flight into and out of <b>Charlotte Douglas</b>, taken from the
@@ -37,6 +38,15 @@
         republished here by a scheduled job. No manual step anywhere between the government's
         zip file and this page.</p>
       <p class="stamp" id="stamp">loading…</p>
+     </div>
+
+     <!-- Every route out of Charlotte, drawn on a canvas globe. Arcs are coloured by
+          on-time rate, so the picture is the data and not an ornament. -->
+     <figure class="globewrap">
+       <canvas id="globe" width="560" height="560" role="img"
+         aria-label="Globe showing every route flown from Charlotte Douglas, each arc coloured by its on-time rate."></canvas>
+       <figcaption id="globetip">loading routes…</figcaption>
+     </figure>
     </div>
   </header>
 
@@ -155,13 +165,16 @@
 
   <div class="shell">
     <footer>
-      <span>Data: US DOT, Bureau of Transportation Statistics &middot; public domain</span>
+      <span>Flight data: US DOT, Bureau of Transportation Statistics &middot; public domain.
+        Globe: coastlines from <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth</a>
+        (public domain), airport coordinates from <a href="https://openflights.org/data" target="_blank" rel="noopener">OpenFlights</a> (ODbL).</span>
       <span>Built by <a href="https://lmoraes9.github.io" target="_blank" rel="noopener">Leonardo Moraes</a>
         &middot; <a href="https://github.com/lmoraes9/clt-flight-delays" target="_blank" rel="noopener">source</a></span>
     </footer>
   </div>
 
 </main>
+<script src="globe.js?v=1" defer></script>
 <script src="app.js?v=1" defer></script>
 </body>
 </html>

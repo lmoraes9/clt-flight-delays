@@ -121,6 +121,21 @@ def main() -> int:
         limit 40
     """))
 
+    # The globe wants every destination, not just the ranked table's top slice, and it
+    # needs no floor: a thin route is a thin arc rather than a misleading percentage.
+    write("route_map.json", rows(con, """
+        select
+            other_airport,
+            any_value(other_city)                                               as city,
+            sum(flights)                                                        as flights,
+            round(100.0 * sum(flights - cancelled - late_arrivals)
+                  / nullif(sum(flights - cancelled), 0), 1)                     as on_time_pct,
+            round(any_value(distance_miles))                                    as distance_miles
+        from marts.agg_route_month
+        group by 1
+        order by flights desc
+    """))
+
     con.close()
     print(f"publish: {total:,} flights, {first} .. {last}")
     return 0

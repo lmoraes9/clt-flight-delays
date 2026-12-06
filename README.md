@@ -162,4 +162,8 @@ data/raw/                 committed Parquet, ~300 KB a month
 - **The national baseline includes CLT.** Removing it would flatter Charlotte slightly; the
   honest baseline is the country as it actually is.
 
-Data: US DOT, Bureau of Transportation Statistics — public domain.
+Flight data: US DOT, Bureau of Transportation Statistics — public domain.
+Globe geometry: coastlines from [Natural Earth](https://www.naturalearthdata.com/) (public domain,
+via the `world-atlas` TopoJSON build); airport coordinates from
+[OpenFlights](https://openflights.org/data) (ODbL). `pipeline/geo.py` decodes the TopoJSON
+itself and writes plain rings, so the page loads no mapping library.
