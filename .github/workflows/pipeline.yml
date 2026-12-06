@@ -1,0 +1,92 @@
+name: pipeline
+
+# Daily, because that is when a new month might appear. The DOT publishes monthly
+# with about a two-month lag and gives no notice, so the cheap way to find out is
+# to ask: the job exits in seconds on the days there is nothing new.
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+    inputs:
+      backfill_start:
+        description: "Optional backfill start month, YYYY-MM"
+        required: false
+      backfill_end:
+        description: "Optional backfill end month, YYYY-MM"
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - "pipeline/**"
+      - "dbt/**"
+      - "docs/**"
+      - "eval/**"
+      - "requirements.txt"
+      - ".github/workflows/pipeline.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Look for a month we do not have
+        run: |
+          if [ -n "${{ inputs.backfill_start }}" ]; then
+            python pipeline/ingest.py --start "${{ inputs.backfill_start }}" --end "${{ inputs.backfill_end }}"
+          else
+            python pipeline/ingest.py --latest 3
+          fi
+
+      # Every model and every test, on the whole window. The warehouse is a file
+      # built from the committed Parquet, so this is reproducible from a clone.
+      - name: Build and test
+        working-directory: dbt
+        run: |
+          dbt deps
+          dbt build --profiles-dir .
+
+      - name: Lineage docs
+        working-directory: dbt
+        run: dbt docs generate --profiles-dir . --static
+
+      - name: Publish
+        run: |
+          mkdir -p docs/lineage
+          cp dbt/target/static_index.html docs/lineage/index.html
+          python pipeline/publish.py
+
+      # The benchmark costs money, so it runs only where a key exists — never on a
+      # fork's pull request. Its last result stays committed in docs/data/eval.json.
+      - name: Text-to-SQL benchmark
+        if: github.event_name == 'workflow_dispatch' && env.ANTHROPIC_API_KEY != ''
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python eval/run_eval.py
+
+      - name: Commit whatever changed
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data docs
+          if git diff --staged --quiet; then
+            echo "nothing changed — no new month and no new figures"
+          else
+            git commit -m "data: scheduled rebuild $(date -u +%Y-%m-%d)"
+            git push
+          fi
