@@ -27,6 +27,12 @@ on:
 permissions:
   contents: write
 
+# The daily run, a push and a manual dispatch can otherwise land at once and the
+# second one to finish is rejected on push. Queue them instead of racing.
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
 concurrency:
   group: pipeline
   cancel-in-progress: false
@@ -82,11 +88,17 @@ jobs:
       - name: Commit whatever changed
         run: |
           git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data docs
-          if git diff --staged --quiet; then
-            echo "nothing changed — no new month and no new figures"
-          else
-            git commit -m "data: scheduled rebuild $(date -u +%Y-%m-%d)"
-            git push
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs
+
+          # meta.json always carries a fresh clock and the dbt docs embed one too, so
+          # staging alone is not evidence of a change. Ask whether anything else moved;
+          # if nothing did, the DOT published nothing and the day deserves no commit.
+          if git diff --staged --quiet -- docs ':!docs/data/meta.json' ':!docs/lineage'; then
+            echo "no new month and no new figures — nothing to commit"
+            exit 0
           fi
+
+          git commit -m "data: scheduled rebuild $(date -u +%Y-%m-%d)"
+          git pull --rebase --autostash
+          git push

@@ -73,7 +73,7 @@ def main() -> int:
     write("hour_of_day.json", rows(con, "select * from marts.agg_hour_of_day order by hour, direction"))
     write("delay_cause.json", rows(con, """
         select cause, sum(delay_minutes) as delay_minutes, sum(flights_affected) as flights_affected
-        from marts.agg_delay_cause_month group by 1 order by 2 desc
+        from marts.agg_delay_cause_month group by 1 order by 2 desc, 1
     """))
     write("delay_cause_month.json", rows(con, "select * from marts.agg_delay_cause_month order by month, cause"))
 
@@ -91,14 +91,14 @@ def main() -> int:
         from marts.agg_carrier_month
         group by 1
         having sum(flights) >= 500
-        order by on_time_pct desc
+        order by on_time_pct desc, carrier_code
     """))
     write("carrier_month.json", rows(con, """
         select month, carrier_code, flights, on_time_rate_pct, avg_arr_delay_min
         from marts.agg_carrier_month
         where carrier_code in (
             select carrier_code from marts.agg_carrier_month
-            group by 1 order by sum(flights) desc limit 6
+            group by 1 order by sum(flights) desc, carrier_code limit 6
         )
         order by month, carrier_code
     """))
@@ -108,16 +108,16 @@ def main() -> int:
     write("routes.json", rows(con, """
         select
             other_airport,
-            any_value(other_city)                                               as city,
-            any_value(other_state)                                              as state,
+            max(other_city)                                               as city,
+            max(other_state)                                              as state,
             sum(flights)                                                        as flights,
             round(100.0 * sum(flights - cancelled - late_arrivals)
                   / nullif(sum(flights - cancelled), 0), 1)                     as on_time_pct,
-            round(any_value(distance_miles))                                    as distance_miles
+            round(max(distance_miles))                                    as distance_miles
         from marts.agg_route_month
         group by 1
         having sum(flights) >= 500
-        order by flights desc
+        order by flights desc, other_airport
         limit 40
     """))
 
@@ -126,14 +126,14 @@ def main() -> int:
     write("route_map.json", rows(con, """
         select
             other_airport,
-            any_value(other_city)                                               as city,
+            max(other_city)                                               as city,
             sum(flights)                                                        as flights,
             round(100.0 * sum(flights - cancelled - late_arrivals)
                   / nullif(sum(flights - cancelled), 0), 1)                     as on_time_pct,
-            round(any_value(distance_miles))                                    as distance_miles
+            round(max(distance_miles))                                    as distance_miles
         from marts.agg_route_month
         group by 1
-        order by flights desc
+        order by flights desc, other_airport
     """))
 
     con.close()
