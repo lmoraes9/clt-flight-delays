@@ -130,7 +130,11 @@ def main() -> int:
             sum(flights)                                                        as flights,
             round(100.0 * sum(flights - cancelled - late_arrivals)
                   / nullif(sum(flights - cancelled), 0), 1)                     as on_time_pct,
-            round(max(distance_miles))                                    as distance_miles
+            round(100.0 * sum(cancelled) / nullif(sum(flights), 0), 2)          as cancel_pct,
+            round(sum(avg_arr_delay_min * (flights - cancelled))
+                  / nullif(sum(flights - cancelled), 0), 1)                     as avg_delay_min,
+            round(max(distance_miles))                                          as distance_miles,
+            count(distinct month)                                               as months
         from marts.agg_route_month
         group by 1
         order by flights desc, other_airport

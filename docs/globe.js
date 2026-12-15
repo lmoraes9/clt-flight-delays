@@ -1,213 +1,343 @@
-/* An orthographic globe with every CLT route on it, drawn on a 2D canvas.
-   No mapping library: the projection is nine lines of trigonometry, the
+/* Every route out of Charlotte on an orthographic globe, drawn on a 2D canvas.
+   No mapping library: the projection is a dozen lines of trigonometry, the
    coastline is a decoded TopoJSON committed as plain rings, and the arcs are
-   spherical interpolation between two unit vectors. Drag to spin it. */
+   spherical interpolation. Drag to spin, scroll to zoom, click a plane for the
+   route it is flying. */
 (function () {
   const cv = document.getElementById("globe");
   if (!cv || !cv.getContext) return;
   const ctx = cv.getContext("2d");
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const tip = document.getElementById("globetip");
+  const panel = document.getElementById("globeinfo");
 
-  const RAD = Math.PI / 180;
+  const RAD = Math.PI / 180, TAU = Math.PI * 2;
   const COL = {
-    ocean: "#0f0f12", grat: "#1b1b1f", land: "#1e1e23", coast: "#3a3a42",
+    ocean: "#0f0f12", grat: "#1b1b1f", coast: "#55555f",
     dim: "#8e8e89", ink: "#f2f0ec", accent: "#e4322b", good: "#3ad18b", warn: "#c9a227",
   };
+  const ZMIN = 1, ZMAX = 7;
 
-  let land = [], routes = [], W = 0, H = 0, R = 0, cx = 0, cy = 0;
-  let lam = 88 * RAD, phi = 31 * RAD;       // rotation: Charlotte facing the viewer
-  let spin = true, dragging = false, last = null, hover = null;
+  let land = [], routes = [], W = 0, H = 0, R = 0, baseR = 0, cx = 0, cy = 0;
+  let lam = 88 * RAD, phi = 31 * RAD, zoom = 1;
+  let spin = true, dragging = false, last = null, hover = null, picked = null;
+  let CLT = null;
 
   /* ── projection ───────────────────────────────────────────────────────── */
   const vec = (lon, lat) => {
     const a = lon * RAD, b = lat * RAD, c = Math.cos(b);
     return [c * Math.cos(a), c * Math.sin(a), Math.sin(b)];
   };
-  function project(p) {
-    const cl = Math.cos(lam), sl = Math.sin(lam), cp = Math.cos(phi), sp = Math.sin(phi);
-    const x1 = p[0] * cl - p[1] * sl, y1 = p[0] * sl + p[1] * cl;
-    const x2 = x1 * cp + p[2] * sp, z2 = -x1 * sp + p[2] * cp;
-    return [cx + R * y1, cy - R * z2, x2];   // third value > 0 means front-facing
+  let cl = 1, sl = 0, cp = 1, sp = 0;
+  function setRotation() {
+    cl = Math.cos(lam); sl = Math.sin(lam); cp = Math.cos(phi); sp = Math.sin(phi);
   }
+  // View space: +x points at the viewer, so x > 0 is the near hemisphere.
+  function view(p) {
+    const x1 = p[0] * cl - p[1] * sl, y1 = p[0] * sl + p[1] * cl;
+    return [x1 * cp + p[2] * sp, y1, -x1 * sp + p[2] * cp];
+  }
+  const sx = v => cx + R * v[1];
+  const sy = v => cy - R * v[2];
+
   function slerp(a, b, t) {
     const d = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
     const w = Math.acos(d);
-    if (w < 1e-6) return a;
+    if (w < 1e-9) return a.slice();
     const s = Math.sin(w), k1 = Math.sin((1 - t) * w) / s, k2 = Math.sin(t * w) / s;
     return [a[0] * k1 + b[0] * k2, a[1] * k1 + b[1] * k2, a[2] * k1 + b[2] * k2];
   }
 
   /* ── drawing ──────────────────────────────────────────────────────────── */
-  function strokeRings(rings, style, width, fill) {
-    ctx.strokeStyle = style; ctx.lineWidth = width; ctx.fillStyle = fill || style;
-    for (const ring of rings) {
+  /* Coastlines are stroked, not filled. Two of the 126 rings — Antarctica and
+     the Afro-Eurasian landmass — run the full 360 degrees of longitude, so as
+     spherical polygons they enclose a pole or cross the antimeridian and have no
+     well-defined interior in this projection. Every rule for closing them along
+     the rim got one of them wrong and flooded the globe. A stroke needs no
+     closing, so the whole class of fault goes away. */
+  function drawLand() {
+    ctx.strokeStyle = COL.coast;
+    ctx.lineWidth = Math.min(1.5, 0.85 + zoom * 0.12);
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    for (const ring of land) {
       let open = false;
-      ctx.beginPath();
-      for (const pt of ring) {
-        const q = project(pt.v);
-        if (q[2] <= 0) { open = false; continue; }
-        if (!open) { ctx.moveTo(q[0], q[1]); open = true; } else ctx.lineTo(q[0], q[1]);
+      for (let i = 0; i < ring.length; i++) {
+        const v = view(ring[i]);
+        if (v[0] <= 0) { open = false; continue; }
+        open ? ctx.lineTo(sx(v), sy(v)) : (ctx.moveTo(sx(v), sy(v)), open = true);
       }
-      if (fill) ctx.fill();
-      ctx.stroke();
     }
+    ctx.stroke();
   }
 
   function graticule() {
     ctx.strokeStyle = COL.grat; ctx.lineWidth = 1;
-    for (let lat = -60; lat <= 60; lat += 30) {
-      ctx.beginPath(); let open = false;
-      for (let lon = -180; lon <= 180; lon += 4) {
-        const q = project(vec(lon, lat));
-        if (q[2] <= 0) { open = false; continue; }
-        open ? ctx.lineTo(q[0], q[1]) : (ctx.moveTo(q[0], q[1]), open = true);
+    const step = zoom > 3 ? 15 : 30;
+    const line = pts => {
+      ctx.beginPath();
+      let open = false;
+      for (const p of pts) {
+        const v = view(p);
+        if (v[0] <= 0) { open = false; continue; }
+        open ? ctx.lineTo(sx(v), sy(v)) : (ctx.moveTo(sx(v), sy(v)), open = true);
       }
       ctx.stroke();
+    };
+    for (let lat = -60; lat <= 60; lat += step) {
+      const pts = []; for (let lon = -180; lon <= 180; lon += 3) pts.push(vec(lon, lat));
+      line(pts);
     }
-    for (let lon = -180; lon < 180; lon += 30) {
-      ctx.beginPath(); let open = false;
-      for (let lat = -80; lat <= 80; lat += 4) {
-        const q = project(vec(lon, lat));
-        if (q[2] <= 0) { open = false; continue; }
-        open ? ctx.lineTo(q[0], q[1]) : (ctx.moveTo(q[0], q[1]), open = true);
-      }
-      ctx.stroke();
+    for (let lon = -180; lon < 180; lon += step) {
+      const pts = []; for (let lat = -85; lat <= 85; lat += 3) pts.push(vec(lon, lat));
+      line(pts);
     }
   }
 
-  // Arcs are coloured by on-time rate, so the picture carries the same number
-  // the tables below it do rather than being decoration bolted on top.
-  // Below ~200 flights in the window a percentage is noise, so a thin route stays
-  // neutral rather than being painted red on the strength of a handful of legs.
+  // Below ~200 flights a percentage is noise, so a thin route stays neutral
+  // rather than being painted red on the strength of a handful of legs.
   const rateColor = r => r.flights < 200 ? COL.dim
     : r.on_time_pct >= 80 ? COL.good : r.on_time_pct >= 75 ? COL.warn : COL.accent;
 
   function drawRoutes(now) {
+    const planeCap = Math.min(routes.length, Math.round(45 * zoom));
     for (const r of routes) {
-      const lit = hover === r;
-      ctx.lineWidth = lit ? 2.2 : Math.min(2, 0.35 + r.weight * 1.5);
+      const lit = picked === r || hover === r;
+      r.px = null;
+      ctx.lineWidth = lit ? 2.4 : Math.min(2.2, 0.35 + r.weight * 1.6);
       ctx.strokeStyle = lit ? COL.ink : rateColor(r);
-      ctx.globalAlpha = lit ? 1 : 0.18 + r.weight * 0.5;
+      ctx.globalAlpha = lit ? 1 : (picked ? 0.1 : 0.18 + r.weight * 0.5);
       ctx.beginPath();
       let open = false;
       for (let i = 0; i < r.pts.length; i++) {
-        const q = project(r.pts[i]);
-        if (q[2] <= 0) { open = false; continue; }
-        open ? ctx.lineTo(q[0], q[1]) : (ctx.moveTo(q[0], q[1]), open = true);
+        const v = view(r.pts[i]);
+        if (v[0] <= 0) { open = false; continue; }
+        open ? ctx.lineTo(sx(v), sy(v)) : (ctx.moveTo(sx(v), sy(v)), open = true);
       }
       ctx.stroke();
       ctx.globalAlpha = 1;
 
-      /* One aircraft per route that actually carries traffic — drawing all 132 at once
-         turns the middle of the map into static. The phase is offset per route so they
-         do not all leave Charlotte on the same tick. */
-      if (!r.busy && !lit) continue;
+      if (r.rank >= planeCap && !lit) continue;
       const t = ((now / r.period) + r.phase) % 1;
       const i = Math.min(r.pts.length - 2, Math.floor(t * (r.pts.length - 1)));
-      const a = project(r.pts[i]), b = project(r.pts[i + 1]);
-      if (a[2] > 0 && b[2] > 0) {
-        const ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
-        ctx.save();
-        ctx.translate(a[0], a[1]);
-        ctx.rotate(ang);
-        ctx.fillStyle = lit ? COL.ink : "#f2f0ec";
-        ctx.globalAlpha = lit ? 1 : 0.85;
-        ctx.beginPath();                 // a small arrowhead reads as a plane at this size
-        ctx.moveTo(5.4, 0); ctx.lineTo(-3.8, 3.3); ctx.lineTo(-1.8, 0); ctx.lineTo(-3.8, -3.3);
-        ctx.closePath(); ctx.fill();
-        ctx.restore();
-        ctx.globalAlpha = 1;
-      }
+      const a = view(r.pts[i]), b = view(r.pts[i + 1]);
+      if (a[0] <= 0 || b[0] <= 0) continue;
+      const ax = sx(a), ay = sy(a), ang = Math.atan2(sy(b) - ay, sx(b) - ax);
+      r.px = ax; r.py = ay;                       // remembered so a click can find it
+      const s = lit ? 1.6 : Math.min(1.5, 0.85 + zoom * 0.12);
+      ctx.save();
+      ctx.translate(ax, ay); ctx.rotate(ang); ctx.scale(s, s);
+      ctx.fillStyle = lit ? COL.accent : COL.ink;
+      ctx.globalAlpha = lit ? 1 : (picked ? 0.35 : 0.9);
+      ctx.beginPath();
+      ctx.moveTo(5.4, 0); ctx.lineTo(-3.8, 3.3); ctx.lineTo(-1.8, 0); ctx.lineTo(-3.8, -3.3);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.globalAlpha = 1;
     }
   }
 
   function drawAirports() {
     for (const r of routes) {
-      const q = project(r.end);
-      if (q[2] <= 0) continue;
-      r.sx = q[0]; r.sy = q[1];
-      ctx.fillStyle = hover === r ? COL.ink : COL.dim;
-      ctx.beginPath();
-      ctx.arc(q[0], q[1], hover === r ? 3.4 : 1.6, 0, 7);
-      ctx.fill();
+      const v = view(r.end);
+      r.ax = null;
+      if (v[0] <= 0) continue;
+      const x = sx(v), y = sy(v);
+      r.ax = x; r.ay = y;
+      const lit = picked === r || hover === r;
+      ctx.fillStyle = lit ? COL.accent : COL.dim;
+      ctx.globalAlpha = picked && !lit ? 0.3 : 1;
+      ctx.beginPath(); ctx.arc(x, y, lit ? 4 : Math.min(3, 1.4 + zoom * 0.25), 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+      if (lit || zoom >= 2.4) {
+        ctx.fillStyle = lit ? COL.ink : COL.dim;
+        ctx.font = (lit ? "700 " : "400 ") + Math.min(12, 8 + zoom) + "px ui-monospace, monospace";
+        ctx.fillText(r.code, x + 7, y + 3.5);
+      }
     }
-    const c = project(CLT);
-    if (c[2] > 0) {
-      ctx.strokeStyle = COL.accent; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.arc(c[0], c[1], 7, 0, 7); ctx.stroke();
+    const c = view(CLT);
+    if (c[0] > 0) {
+      const x = sx(c), y = sy(c);
+      ctx.strokeStyle = COL.accent; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(x, y, 7 + zoom, 0, TAU); ctx.stroke();
       ctx.fillStyle = COL.accent;
-      ctx.beginPath(); ctx.arc(c[0], c[1], 3.2, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, 3.4, 0, TAU); ctx.fill();
       ctx.fillStyle = COL.ink;
-      ctx.font = "700 11px ui-monospace, monospace";
-      ctx.fillText("CLT", c[0] + 12, c[1] + 4);
+      ctx.font = "700 " + Math.min(14, 10 + zoom) + "px ui-monospace, monospace";
+      ctx.fillText("CLT", x + 11 + zoom, y + 4);
     }
   }
 
-  let CLT = vec(-80.943, 35.214);
-
   function frame(now) {
+    setRotation();
+    R = baseR * zoom;
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = COL.ocean;
-    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
-    ctx.strokeStyle = "rgba(242,240,236,.10)"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
     graticule();
-    strokeRings(land, COL.coast, 1, COL.land);
+    drawLand();
+    ctx.strokeStyle = "rgba(242,240,236,.10)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
     drawRoutes(now);
     drawAirports();
   }
 
-  /* ── interaction ──────────────────────────────────────────────────────── */
+  /* ── picking ──────────────────────────────────────────────────────────── */
   function pick(mx, my) {
-    let best = null, bd = 18 * 18;
+    let best = null, bd = 16 * 16;
+    for (const r of routes) {                       // the aircraft first: it is what moves
+      if (r.px == null) continue;
+      const d = (r.px - mx) ** 2 + (r.py - my) ** 2;
+      if (d < bd) { bd = d; best = r; }
+    }
+    if (best) return best;
+    bd = 14 * 14;
     for (const r of routes) {
-      if (r.sx == null) continue;
-      const d = (r.sx - mx) ** 2 + (r.sy - my) ** 2;
+      if (r.ax == null) continue;
+      const d = (r.ax - mx) ** 2 + (r.ay - my) ** 2;
       if (d < bd) { bd = d; best = r; }
     }
     return best;
   }
-  const tip = document.getElementById("globetip");
-  cv.addEventListener("pointermove", e => {
+
+  const fmt = n => n.toLocaleString("en-US");
+  function showPanel(r) {
+    if (!panel) return;
+    if (!r) { panel.hidden = true; panel.innerHTML = ""; return; }
+    const thin = r.flights < 200;
+    panel.hidden = false;
+    panel.innerHTML =
+      `<button class="gclose" type="button" aria-label="Close">&times;</button>` +
+      `<div class="groute">CLT <span>&rarr;</span> ${r.code}</div>` +
+      `<div class="gcity">${r.city || ""} &middot; ${fmt(r.distance_miles)} mi</div>` +
+      `<dl class="gstats">` +
+        `<div><dt>Flights</dt><dd>${fmt(r.flights)}</dd></div>` +
+        `<div><dt>On time</dt><dd class="${thin ? "" : r.on_time_pct >= 80 ? "good" : r.on_time_pct >= 75 ? "warn" : "bad"}">${thin ? "&mdash;" : r.on_time_pct + "%"}</dd></div>` +
+        `<div><dt>Cancelled</dt><dd>${thin ? "&mdash;" : r.cancel_pct + "%"}</dd></div>` +
+        `<div><dt>Avg delay</dt><dd>${thin ? "&mdash;" : r.avg_delay_min + "m"}</dd></div>` +
+      `</dl>` +
+      `<p class="gnote">${thin
+        ? `Only ${fmt(r.flights)} flights over ${r.months} month${r.months === 1 ? "" : "s"} — too few for a rate to mean anything, so none is shown.`
+        : `Over ${r.months} months. On-time counts arrivals under 15 minutes late, across flights that were neither cancelled nor diverted.`}</p>`;
+    panel.querySelector(".gclose").addEventListener("click", () => {
+      picked = null; showPanel(null); if (!running) frame(performance.now());
+    });
+  }
+
+  /* ── interaction ──────────────────────────────────────────────────────── */
+  const toCanvas = e => {
     const b = cv.getBoundingClientRect();
-    const mx = (e.clientX - b.left) * (W / b.width), my = (e.clientY - b.top) * (H / b.height);
+    return [(e.clientX - b.left) * (W / b.width), (e.clientY - b.top) * (H / b.height)];
+  };
+  let defaultTip = "", moved = 0;
+
+  cv.addEventListener("pointermove", e => {
     if (dragging && last) {
-      lam += (e.clientX - last.x) * 0.006;
-      phi = Math.max(-1.2, Math.min(1.2, phi - (e.clientY - last.y) * 0.006));
+      const dx = e.clientX - last.x, dy = e.clientY - last.y;
+      moved += Math.abs(dx) + Math.abs(dy);
+      const k = 0.0045 / zoom;                      // zoomed in, the same drag turns less
+      lam += dx * k;
+      // Pull the surface down and the globe tips the same way your hand went.
+      phi = Math.max(-1.3, Math.min(1.3, phi + dy * k));
       last = { x: e.clientX, y: e.clientY };
       if (!running) frame(performance.now());
       return;
     }
+    const [mx, my] = toCanvas(e);
     const h = pick(mx, my);
     if (h !== hover) {
       hover = h;
       cv.style.cursor = h ? "pointer" : "grab";
-      if (tip) tip.innerHTML = h
-        ? `<b>CLT &rarr; ${h.code}</b> ${h.city || ""} &middot; ${h.flights.toLocaleString("en-US")} flights${h.flights >= 200 ? ` &middot; ${h.on_time_pct}% on time` : ""} &middot; ${h.distance_miles.toLocaleString("en-US")} mi`
+      if (tip && !picked) tip.innerHTML = h
+        ? `<b>CLT &rarr; ${h.code}</b> ${h.city || ""} &middot; click for detail`
         : defaultTip;
     }
   });
+
   cv.addEventListener("pointerdown", e => {
-    dragging = true; spin = false; last = { x: e.clientX, y: e.clientY };
+    dragging = true; spin = false; moved = 0;
+    last = { x: e.clientX, y: e.clientY };
     cv.setPointerCapture(e.pointerId); cv.style.cursor = "grabbing";
   });
-  const stopDrag = () => { dragging = false; last = null; cv.style.cursor = "grab"; };
-  cv.addEventListener("pointerup", stopDrag);
-  cv.addEventListener("pointercancel", stopDrag);
+  function release(e) {
+    if (dragging && moved < 5) {                    // a click, not the end of a drag
+      const [mx, my] = toCanvas(e);
+      picked = pick(mx, my);
+      showPanel(picked);
+      if (tip) tip.innerHTML = defaultTip;
+    }
+    dragging = false; last = null;
+    cv.style.cursor = hover ? "pointer" : "grab";
+    if (!running) frame(performance.now());
+  }
+  cv.addEventListener("pointerup", release);
+  cv.addEventListener("pointercancel", () => { dragging = false; last = null; });
   cv.addEventListener("pointerleave", () => {
-    stopDrag(); hover = null; if (tip) tip.innerHTML = defaultTip;
+    dragging = false; last = null; hover = null;
+    if (tip && !picked) tip.innerHTML = defaultTip;
   });
 
-  let defaultTip = "";
+  function setZoom(z) {
+    zoom = Math.max(ZMIN, Math.min(ZMAX, z));
+    if (zoom <= ZMIN + 0.001) zoom = ZMIN;
+    if (!running) frame(performance.now());
+  }
+  cv.addEventListener("wheel", e => {
+    e.preventDefault();
+    spin = false;
+    setZoom(zoom * (e.deltaY < 0 ? 1.16 : 1 / 1.16));
+  }, { passive: false });
+
+  // Two fingers on a phone: pinch to zoom.
+  let pinch = null;
+  cv.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) {
+      dragging = false; spin = false;
+      pinch = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                              e.touches[0].clientY - e.touches[1].clientY), z: zoom };
+    }
+  }, { passive: true });
+  cv.addEventListener("touchmove", e => {
+    if (pinch && e.touches.length === 2) {
+      e.preventDefault();
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                           e.touches[0].clientY - e.touches[1].clientY);
+      setZoom(pinch.z * (d / (pinch.d || 1)));
+    }
+  }, { passive: false });
+  cv.addEventListener("touchend", () => { pinch = null; }, { passive: true });
+
+  const btn = (id, fn) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", fn);
+  };
+  btn("gzin", () => setZoom(zoom * 1.5));
+  btn("gzout", () => setZoom(zoom / 1.5));
+  btn("greset", () => {
+    lam = 88 * RAD; phi = 31 * RAD; picked = null; showPanel(null);
+    spin = true; setZoom(1);
+  });
+
+  // The canvas takes arrow keys and +/− so it is usable without a mouse.
+  cv.addEventListener("keydown", e => {
+    const k = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.1], ArrowDown: [0, 0.1] }[e.key];
+    if (k) {
+      e.preventDefault(); spin = false;
+      lam += k[0]; phi = Math.max(-1.3, Math.min(1.3, phi + k[1]));
+      if (!running) frame(performance.now());
+    } else if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(zoom * 1.5); }
+    else if (e.key === "-") { e.preventDefault(); setZoom(zoom / 1.5); }
+    else if (e.key === "Escape" && picked) { picked = null; showPanel(null); }
+  });
 
   /* ── sizing ───────────────────────────────────────────────────────────── */
   function size() {
     const b = cv.getBoundingClientRect();
     const d = Math.min(devicePixelRatio || 1, 2);
     W = b.width; H = b.height;
-    cv.width = Math.max(1, W * d); cv.height = Math.max(1, H * d);
+    cv.width = Math.max(1, Math.round(W * d)); cv.height = Math.max(1, Math.round(H * d));
     ctx.setTransform(d, 0, 0, d, 0, 0);
-    cx = W / 2; cy = H / 2; R = Math.min(W, H) / 2 - 10;
+    cx = W / 2; cy = H / 2; baseR = Math.min(W, H) / 2 - 10;
   }
 
   /* ── boot ─────────────────────────────────────────────────────────────── */
@@ -219,35 +349,33 @@
       [land, apts, rts] = await Promise.all([J("land.json"), J("airports.json"), J("route_map.json")]);
     } catch { cv.remove(); return; }
 
-    land = land.map(r => r.map(p => ({ v: vec(p[0], p[1]) })));
-
-    const clt = apts.CLT;
-    if (clt) CLT = vec(clt[0], clt[1]);
+    land = land.map(ring => ring.map(p => vec(p[0], p[1])));
+    CLT = apts.CLT ? vec(apts.CLT[0], apts.CLT[1]) : vec(-80.943, 35.214);
     const maxF = Math.max(...rts.map(r => r.flights)) || 1;
 
     routes = rts.filter(r => apts[r.other_airport]).map((r, i) => {
       const a = apts[r.other_airport];
       const end = vec(a[0], a[1]);
-      /* The arc is lifted off the sphere — the height scaled to the leg's length —
-         so a flight path reads as a flight path and not as a line drawn on the map. */
+      // Lifted off the sphere, the height scaled to the leg, so a flight path
+      // reads as a flight path and not a line drawn on the map.
       const lift = 0.05 + 0.13 * Math.min(1, r.distance_miles / 2200);
       const pts = [];
-      for (let k = 0; k <= 40; k++) {
-        const t = k / 40, v = slerp(CLT, end, t), h = 1 + lift * Math.sin(Math.PI * t);
+      for (let k = 0; k <= 48; k++) {
+        const t = k / 48, v = slerp(CLT, end, t), h = 1 + lift * Math.sin(Math.PI * t);
         pts.push([v[0] * h, v[1] * h, v[2] * h]);
       }
       return {
-        code: r.other_airport, city: a[2], flights: r.flights,
-        on_time_pct: r.on_time_pct, distance_miles: r.distance_miles,
-        weight: r.flights / maxF, busy: i < 45,                 // route_map.json is ordered by volume
-        pts,
-        period: 5200 + r.distance_miles * 2.2,   // longer legs take longer to fly
+        code: r.other_airport, city: a[2] || r.city, flights: r.flights,
+        on_time_pct: r.on_time_pct, cancel_pct: r.cancel_pct,
+        avg_delay_min: r.avg_delay_min, distance_miles: r.distance_miles,
+        months: r.months, weight: r.flights / maxF, rank: i, end, pts,
+        period: 5200 + r.distance_miles * 2.2,
         phase: (i * 0.618) % 1,
-        end, sx: null, sy: null,
+        px: null, py: null, ax: null, ay: null,
       };
     });
 
-    defaultTip = `${routes.length} routes &middot; arcs coloured by on-time rate &middot; drag to spin`;
+    defaultTip = `${routes.length} routes &middot; drag to spin &middot; scroll to zoom &middot; click a plane`;
     if (tip) tip.innerHTML = defaultTip;
 
     size();
@@ -262,9 +390,9 @@
     running = true;
     let prev = 0;
     (function loop(now) {
-      if (visible && !document.hidden && now - prev > 33) {   // 30fps is plenty
+      if (visible && !document.hidden && now - prev > 33) {
         prev = now;
-        if (spin && !dragging) lam += 0.0012;
+        if (spin && !dragging && !picked) lam += 0.0012;
         frame(now);
       }
       requestAnimationFrame(loop);

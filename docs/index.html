@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;900&family=JetBrains+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 
@@ -43,8 +43,14 @@
      <!-- Every route out of Charlotte, drawn on a canvas globe. Arcs are coloured by
           on-time rate, so the picture is the data and not an ornament. -->
      <figure class="globewrap">
-       <canvas id="globe" width="560" height="560" role="img"
-         aria-label="Globe showing every route flown from Charlotte Douglas, each arc coloured by its on-time rate."></canvas>
+       <canvas id="globe" width="560" height="560" tabindex="0" role="img"
+         aria-label="Globe showing every route flown from Charlotte Douglas, each arc coloured by its on-time rate. Drag to rotate, scroll to zoom, click an aircraft for that route's figures."></canvas>
+       <div class="gctl">
+         <button id="gzin" type="button" aria-label="Zoom in">+</button>
+         <button id="gzout" type="button" aria-label="Zoom out">&minus;</button>
+         <button id="greset" type="button" aria-label="Reset the view">&#9678;</button>
+       </div>
+       <div id="globeinfo" hidden></div>
        <figcaption id="globetip">loading routes…</figcaption>
      </figure>
     </div>
@@ -174,7 +180,7 @@
   </div>
 
 </main>
-<script src="globe.js?v=1" defer></script>
+<script src="globe.js?v=2" defer></script>
 <script src="app.js?v=1" defer></script>
 </body>
 </html>
