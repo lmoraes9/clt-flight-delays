@@ -86,7 +86,7 @@ def main() -> int:
             round(100.0 * sum(flights - cancelled - late_arrivals)
                   / nullif(sum(flights - cancelled), 0), 1)                     as on_time_pct,
             round(100.0 * sum(cancelled) / nullif(sum(flights), 0), 2)          as cancel_pct,
-            round(sum(avg_arr_delay_min * completed) / nullif(sum(completed), 0), 1)
+            round(round(sum(avg_arr_delay_min * completed) / nullif(sum(completed), 0), 6), 1)
                                                                                 as avg_arr_delay
         from marts.agg_carrier_month
         group by 1
@@ -121,6 +121,10 @@ def main() -> int:
         limit 40
     """))
 
+    # Averages are rounded twice on purpose. A parallel float sum varies in its last
+    # bits, and Trenton sits exactly on 15.25: one run published 15.2, the next 15.3,
+    # and the daily job committed a change that had not happened.
+    #
     # The globe wants every destination, not just the ranked table's top slice, and it
     # needs no floor: a thin route is a thin arc rather than a misleading percentage.
     write("route_map.json", rows(con, """
@@ -131,8 +135,8 @@ def main() -> int:
             round(100.0 * sum(flights - cancelled - late_arrivals)
                   / nullif(sum(flights - cancelled), 0), 1)                     as on_time_pct,
             round(100.0 * sum(cancelled) / nullif(sum(flights), 0), 2)          as cancel_pct,
-            round(sum(avg_arr_delay_min * (flights - cancelled))
-                  / nullif(sum(flights - cancelled), 0), 1)                     as avg_delay_min,
+            round(round(sum(avg_arr_delay_min * (flights - cancelled))
+                  / nullif(sum(flights - cancelled), 0), 6), 1)                 as avg_delay_min,
             round(max(distance_miles))                                          as distance_miles,
             count(distinct month)                                               as months
         from marts.agg_route_month

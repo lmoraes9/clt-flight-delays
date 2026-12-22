@@ -9,8 +9,8 @@ on-time performance feed, modelled in **DuckDB and dbt** with tests and lineage,
 republished as a static dashboard by a scheduled job. There is no manual step between the
 government's zip file and the page.
 
-It also measures something I keep arguing about: **how much a documented catalog is worth to
-an AI that writes SQL.** Twelve business questions are asked twice over the same warehouse —
+It also ships a test of something I keep arguing about: **how much a documented catalog is worth to
+an AI that writes SQL.** It has not been run against the current build yet. Twelve business questions are asked twice over the same warehouse —
 once with bare column names, once with the column comments dbt wrote into the catalog — and
 scored against SQL answers written before the model was asked.
 
@@ -51,7 +51,7 @@ the signal, not the status code.
 from the committed Parquet, so `dbt build` on a fresh clone reproduces it exactly — no
 credentials, no cloud account, no setup.
 
-**Test.** 41 tests run on every build: not-null and unique on the keys, accepted values on
+**Test.** 33 data tests run on every build: not-null and unique on the keys, accepted values on
 every enum, range checks on the percentages, and a composite uniqueness test on each
 aggregate's declared grain. If any of them fail the job stops and nothing is published.
 
@@ -60,7 +60,7 @@ with hand-drawn SVG — no charting library, because the library would weigh mor
 
 ---
 
-## Governance, and why it is measured
+## Governance, and why it is testable
 
 Every column in `fct_flight` carries a description, and dbt is configured with
 `persist_docs` so those descriptions are written into the DuckDB catalog as **real column

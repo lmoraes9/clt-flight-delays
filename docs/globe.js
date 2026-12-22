@@ -2,7 +2,11 @@
    No mapping library: the projection is a dozen lines of trigonometry, the
    coastline is a decoded TopoJSON committed as plain rings, and the arcs are
    spherical interpolation. Drag to spin, scroll to zoom, click a plane for the
-   route it is flying. */
+   route it is flying.
+
+   The portfolio home page loads this same file, so the canvas carries its options:
+   data-base (where the JSON lives), data-zoom (starting zoom) and data-wheel="ctrl"
+   (leave the wheel to the page unless Ctrl or Cmd is held). */
 (function () {
   const cv = document.getElementById("globe");
   if (!cv || !cv.getContext) return;
@@ -13,13 +17,17 @@
 
   const RAD = Math.PI / 180, TAU = Math.PI * 2;
   const COL = {
-    ocean: "#0f0f12", grat: "#1b1b1f", coast: "#55555f",
+    ocean: "#101014", grat: "#1b1b1f", coast: "#4a4a53", dot: "#5b5b66",
     dim: "#8e8e89", ink: "#f2f0ec", accent: "#e4322b", good: "#3ad18b", warn: "#c9a227",
   };
   const ZMIN = 1, ZMAX = 7;
+  const BASE = cv.dataset.base || "";
+  const Z0 = +cv.dataset.zoom || 1;
+  const CTRL_WHEEL = cv.dataset.wheel === "ctrl";
 
-  let land = [], routes = [], W = 0, H = 0, R = 0, baseR = 0, cx = 0, cy = 0;
-  let lam = 88 * RAD, phi = 31 * RAD, zoom = 1;
+  let land = [], dots = [], routes = [], W = 0, H = 0, R = 0, baseR = 0, cx = 0, cy = 0;
+  const LAM0 = 88 * RAD, PHI0 = 31 * RAD;
+  let lam = LAM0, phi = PHI0, zoom = Z0, sway = 0;
   let spin = true, dragging = false, last = null, hover = null, picked = null;
   let CLT = null;
 
@@ -49,12 +57,23 @@
   }
 
   /* ── drawing ──────────────────────────────────────────────────────────── */
-  /* Coastlines are stroked, not filled. Two of the 126 rings — Antarctica and
-     the Afro-Eurasian landmass — run the full 360 degrees of longitude, so as
-     spherical polygons they enclose a pole or cross the antimeridian and have no
-     well-defined interior in this projection. Every rule for closing them along
-     the rim got one of them wrong and flooded the globe. A stroke needs no
-     closing, so the whole class of fault goes away. */
+  /* The body of a continent is a grid of points decided once, in pipeline/geo.py.
+     Filling the outline would mean clipping every ring against the horizon on every
+     frame; a point is simply in front or behind. */
+  function drawDots() {
+    ctx.fillStyle = COL.dot;
+    const s = Math.max(1, R * 0.0062);
+    for (const p of dots) {
+      const v = view(p);
+      if (v[0] <= 0.02) continue;
+      const x = sx(v), y = sy(v);
+      if (x < 0 || x > W || y < 0 || y > H) continue;
+      ctx.globalAlpha = 0.25 + 0.75 * v[0];          // fades towards the rim
+      ctx.fillRect(x - s / 2, y - s / 2, s, s);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function drawLand() {
     ctx.strokeStyle = COL.coast;
     ctx.lineWidth = Math.min(1.5, 0.85 + zoom * 0.12);
@@ -175,6 +194,7 @@
     ctx.fillStyle = COL.ocean;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
     graticule();
+    drawDots();
     drawLand();
     ctx.strokeStyle = "rgba(242,240,236,.10)"; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
@@ -283,6 +303,9 @@
     if (!running) frame(performance.now());
   }
   cv.addEventListener("wheel", e => {
+    if (CTRL_WHEEL && !e.ctrlKey && !e.metaKey) return;
+    // Already at the limit: let the page scroll instead of trapping the reader.
+    if (!CTRL_WHEEL && (e.deltaY > 0 ? zoom <= ZMIN : zoom >= ZMAX)) return;
     e.preventDefault();
     spin = false;
     setZoom(zoom * (e.deltaY < 0 ? 1.16 : 1 / 1.16));
@@ -314,8 +337,8 @@
   btn("gzin", () => setZoom(zoom * 1.5));
   btn("gzout", () => setZoom(zoom / 1.5));
   btn("greset", () => {
-    lam = 88 * RAD; phi = 31 * RAD; picked = null; showPanel(null);
-    spin = true; setZoom(1);
+    lam = LAM0; phi = PHI0; sway = 0; picked = null; showPanel(null);
+    spin = true; setZoom(Z0);
   });
 
   // The canvas takes arrow keys and +/− so it is usable without a mouse.
@@ -343,13 +366,14 @@
   /* ── boot ─────────────────────────────────────────────────────────────── */
   let running = false;
   (async function () {
-    const J = async n => (await fetch("data/" + n)).json();
+    const J = async n => (await fetch(BASE + "data/" + n)).json();
     let apts, rts;
     try {
-      [land, apts, rts] = await Promise.all([J("land.json"), J("airports.json"), J("route_map.json")]);
-    } catch { cv.remove(); return; }
+      [land, apts, rts, dots] = await Promise.all([J("land.json"), J("airports.json"), J("route_map.json"), J("dots.json")]);
+    } catch { cv.closest("[data-globe]")?.remove(); cv.remove(); return; }
 
     land = land.map(ring => ring.map(p => vec(p[0], p[1])));
+    dots = dots.reduce((a, _, i, d) => (i % 2 || a.push(vec(d[i], d[i + 1])), a), []);
     CLT = apts.CLT ? vec(apts.CLT[0], apts.CLT[1]) : vec(-80.943, 35.214);
     const maxF = Math.max(...rts.map(r => r.flights)) || 1;
 
@@ -375,7 +399,7 @@
       };
     });
 
-    defaultTip = `${routes.length} routes &middot; drag to spin &middot; scroll to zoom &middot; click a plane`;
+    defaultTip = `${routes.length} routes &middot; drag to spin &middot; ${CTRL_WHEEL ? "+ / &minus;" : "scroll"} to zoom &middot; click a plane`;
     if (tip) tip.innerHTML = defaultTip;
 
     size();
@@ -392,7 +416,9 @@
     (function loop(now) {
       if (visible && !document.hidden && now - prev > 33) {
         prev = now;
-        if (spin && !dragging && !picked) lam += 0.0012;
+        // It sways rather than spins: every route is on one side of the planet, and a
+        // full turn would spend half its time showing an empty ocean.
+        if (spin && !dragging && !picked) { sway += 0.006; lam = LAM0 + 0.32 * Math.sin(sway); }
         frame(now);
       }
       requestAnimationFrame(loop);

@@ -4,6 +4,8 @@ Run on demand, not on the schedule — neither input changes month to month.
 
   docs/data/land.json      Natural Earth 1:110m land, decoded from TopoJSON to
                            plain [lon, lat] rings and rounded to two decimals
+  docs/data/dots.json      the same land as an even grid of points, which is what
+                           gives the continents their body on the globe
   docs/data/airports.json  lat/lon for every airport CLT connects to, taken from
                            OpenFlights and filtered to the codes in our own data
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
 import urllib.request
 
@@ -85,6 +88,71 @@ def build_land() -> None:
     print(f"  land.json: {len(cleaned)} rings, {os.path.getsize(path):,} bytes")
 
 
+def unwrap(ring: list) -> list:
+    """Make longitude continuous, and close a ring that circles the pole.
+
+    The source stitches shapes across the antimeridian, so on a flat map a ring can
+    jump from 180 to -180. Antarctica goes all the way round and never closes.
+    """
+    out = [list(ring[0])]
+    for lon, lat in ring[1:]:
+        prev = out[-1][0]
+        while lon - prev > 180:
+            lon -= 360
+        while lon - prev < -180:
+            lon += 360
+        out.append([lon, lat])
+    if abs(out[-1][0] - out[0][0]) > 180:
+        out += [[out[-1][0], -90], [out[0][0], -90]]
+    return out
+
+
+def build_dots(step: float = 1.25) -> None:
+    """Sample the land as points, evenly spaced on the sphere.
+
+    Filling a coastline that is half behind the horizon means clipping it against the
+    rim. Points need none of that: each is in front or behind. Deciding what is land
+    happens once here, in flat coordinates, rather than on every frame.
+    """
+    rings = [unwrap(r) for r in json.load(open(os.path.join(OUT, "land.json")))]
+    boxes = [(min(p[0] for p in r), max(p[0] for p in r),
+              min(p[1] for p in r), max(p[1] for p in r)) for r in rings]
+
+    def is_land(lon, lat):
+        inside = False
+        for r, (x0, x1, y0, y1) in zip(rings, boxes):
+            if not y0 <= lat <= y1:
+                continue
+            for x in (lon - 360, lon, lon + 360):
+                if not x0 <= x <= x1:
+                    continue
+                for (ax, ay), (bx, by) in zip(r, r[1:] + r[:1]):
+                    if (ay > lat) != (by > lat) and x < (bx - ax) * (lat - ay) / (by - ay) + ax:
+                        inside = not inside
+        return inside
+
+    known = {"Charlotte": (-80.9, 35.2, True), "Moscow": (37.6, 55.7, True),
+             "Chukotka": (-175, 66.5, True), "South Pole": (10, -88, True),
+             "Brasilia": (-47.9, -15.8, True), "Alice Springs": (133.9, -23.7, True),
+             "mid-Atlantic": (-40, 30, False), "mid-Pacific": (-150, 0, False),
+             "Indian Ocean": (80, -30, False), "Gulf of Mexico": (-90, 25, False)}
+    for name, (lon, lat, want) in known.items():
+        if is_land(lon, lat) != want:
+            raise SystemExit(f"dots: {name} came out {'sea' if want else 'land'}")
+
+    dots, lat = [], -90 + step / 2
+    while lat < 90:
+        n = max(1, round(360 * math.cos(math.radians(lat)) / step))
+        for i in range(n):
+            lon = -180 + 360 * (i + 0.5) / n
+            if is_land(lon, lat):
+                dots += [round(lon, 1), round(lat, 1)]
+        lat += step
+    path = os.path.join(OUT, "dots.json")
+    json.dump(dots, open(path, "w"), separators=(",", ":"))
+    print(f"  dots.json: {len(dots) // 2} points, {os.path.getsize(path):,} bytes")
+
+
 def build_airports() -> None:
     import duckdb
     con = duckdb.connect(os.path.join(ROOT, "warehouse.duckdb"), read_only=True)
@@ -119,4 +187,5 @@ def build_airports() -> None:
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     build_land()
+    build_dots()
     build_airports()

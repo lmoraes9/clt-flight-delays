@@ -39,15 +39,15 @@
 
   /* ── CLT vs US line chart ──────────────────────────────────────────────── */
   (function () {
-    const W = 1000, H = 300, P = { t: 14, r: 14, b: 34, l: 44 };
+    const W = 1000, H = 300, P = { t: 24, r: 14, b: 34, l: 44 };
     const xs = vs.length - 1 || 1;
     const all = vs.flatMap(d => [d.clt_on_time_pct, d.us_on_time_pct]);
-    const lo = Math.floor(Math.min(...all) - 2), hi = Math.ceil(Math.max(...all) + 2);
+    const lo = Math.floor((Math.min(...all) - 1) / 10) * 10, hi = Math.ceil((Math.max(...all) + 1) / 10) * 10;
     const X = i => P.l + (i / xs) * (W - P.l - P.r);
     const Y = v => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
     const path = key => vs.map((d, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(d[key]).toFixed(1)}`).join("");
     let g = "";
-    for (let v = lo; v <= hi; v += 2) {
+    for (let v = lo; v <= hi; v += 10) {
       g += `<line class="gridline" x1="${P.l}" y1="${Y(v)}" x2="${W - P.r}" y2="${Y(v)}"/>` +
            `<text x="${P.l - 8}" y="${Y(v) + 3.5}" text-anchor="end">${v}%</text>`;
     }
@@ -59,21 +59,26 @@
     g += `<path d="${path("us_on_time_pct")}" fill="none" stroke="#8e8e89" stroke-width="1.6" stroke-dasharray="4 3"/>`;
     g += `<path d="${path("clt_on_time_pct")}" fill="none" stroke="#e4322b" stroke-width="2.4"/>`;
     vs.forEach((d, i) => { g += `<circle cx="${X(i)}" cy="${Y(d.clt_on_time_pct)}" r="2.6" fill="#e4322b"/>`; });
-    g += `<text x="${W - P.r}" y="${P.t + 4}" text-anchor="end" fill="#e4322b">CLT</text>` +
-         `<text x="${W - P.r}" y="${P.t + 20}" text-anchor="end">US average</text>`;
+    // Both series end on nearly the same value, so a legend reads better than end labels.
+    g += `<line x1="${W - 212}" y1="8" x2="${W - 190}" y2="8" stroke="#e4322b" stroke-width="2.4"/>` +
+         `<text x="${W - 184}" y="12">Charlotte</text>` +
+         `<line x1="${W - 112}" y1="8" x2="${W - 90}" y2="8" stroke="#8e8e89" stroke-width="1.6" stroke-dasharray="4 3"/>` +
+         `<text x="${W - 84}" y="12">US average</text>`;
     el("vsus").innerHTML = svg(W, H, g);
   })();
 
   /* ── carriers table ────────────────────────────────────────────────────── */
+  const NAME = { AA: "American", OH: "PSA", MQ: "Envoy", DL: "Delta", "9E": "Endeavor", UA: "United",
+    WN: "Southwest", NK: "Spirit", F9: "Frontier", B6: "JetBlue", YX: "Republic", OO: "SkyWest" };
   el("carriers-body").innerHTML = carriers.map(c => `
-    <tr><td class="name">${esc(c.carrier_code)}</td>
+    <tr><td class="name">${esc(NAME[c.carrier_code] || c.carrier_code)}<small>${esc(c.carrier_code)}</small></td>
       <td>${num(c.flights)}</td>
-      <td><i class="bar" style="width:${(c.on_time_pct * 0.6).toFixed(0)}px"></i>${c.on_time_pct}%</td>
-      <td>${c.cancel_pct}%</td><td>${c.avg_arr_delay}m</td></tr>`).join("");
+      <td><i class="bar" style="width:${(c.on_time_pct * 0.6).toFixed(0)}px"></i>${c.on_time_pct.toFixed(1)}%</td>
+      <td>${c.cancel_pct.toFixed(2)}%</td><td>${c.avg_arr_delay.toFixed(1)}m</td></tr>`).join("");
 
   /* ── hour of day ───────────────────────────────────────────────────────── */
   (function () {
-    const dep = hours.filter(h => h.direction === "departure").sort((a, b) => a.hour - b.hour);
+    const dep = hours.filter(h => h.direction === "departure" && h.flights >= 500).sort((a, b) => a.hour - b.hour);
     if (!dep.length) return;
     const W = 560, H = 260, P = { t: 14, r: 10, b: 34, l: 34 };
     const hi = Math.ceil(Math.max(...dep.map(d => d.avg_arr_delay_min)) / 5) * 5 || 5;
@@ -112,7 +117,7 @@
   /* ── routes ────────────────────────────────────────────────────────────── */
   el("routes-body").innerHTML = routes.slice(0, 14).map(r => `
     <tr><td class="name">${esc(r.other_airport)}<small>${esc(r.city || "")}</small></td>
-      <td>${num(r.flights)}</td><td>${r.on_time_pct}%</td><td>${num(r.distance_miles)}</td></tr>`).join("");
+      <td>${num(r.flights)}</td><td>${r.on_time_pct.toFixed(1)}%</td><td>${num(r.distance_miles)}</td></tr>`).join("");
 
   /* ── eval, when a run exists ───────────────────────────────────────────── */
   try {

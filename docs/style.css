@@ -101,3 +101,6 @@ footer{padding-block:24px 40px;font:400 12px/1.7 var(--mono);color:var(--dim);di
 footer a{border-bottom:1px solid var(--line);text-decoration:none}
 footer a:hover{border-bottom-color:var(--accent);color:var(--ink)}
 .muted{color:var(--dim)}
+
+/* five links and the title do not fit a phone; the section links go, the repo stays */
+@media (max-width:560px){.topbar nav a:not(:last-child){display:none}}
