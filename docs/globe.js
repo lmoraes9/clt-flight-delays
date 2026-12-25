@@ -5,7 +5,7 @@
    route it is flying.
 
    The portfolio home page loads this same file, so the canvas carries its options:
-   data-base (where the JSON lives), data-zoom (starting zoom) and data-wheel="ctrl"
+   data-base (where the JSON lives), data-zoom (starting zoom), data-colors (palette) and data-wheel="ctrl"
    (leave the wheel to the page unless Ctrl or Cmd is held). */
 (function () {
   const cv = document.getElementById("globe");
@@ -19,7 +19,9 @@
   const COL = {
     ocean: "#101014", grat: "#1b1b1f", coast: "#4a4a53", dot: "#5b5b66",
     dim: "#8e8e89", ink: "#f2f0ec", accent: "#e4322b", good: "#3ad18b", warn: "#c9a227",
+    rim: "rgba(242,240,236,.10)",
   };
+  if (cv.dataset.colors) Object.assign(COL, JSON.parse(cv.dataset.colors));
   const ZMIN = 1, ZMAX = 7;
   const BASE = cv.dataset.base || "";
   const Z0 = +cv.dataset.zoom || 1;
@@ -196,7 +198,7 @@
     graticule();
     drawDots();
     drawLand();
-    ctx.strokeStyle = "rgba(242,240,236,.10)"; ctx.lineWidth = 1;
+    ctx.strokeStyle = COL.rim; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
     drawRoutes(now);
     drawAirports();
